@@ -630,9 +630,7 @@ def plot_compare_variable(res, var, start=None, n_hours=24 * 14):
     fig.autofmt_xdate(); fig.tight_layout(); plt.show()
 
 
-# ======================================================================================
 # Vérification avant entraînement
-# ======================================================================================
 def sanity_check(Xw, Ow, device=None, **cfg_kwargs):
     """Vérifie les formes et la loss initiale sur un mini-batch (la loss doit être proche de 1 avant entraînement).
     Le masque est aléatoire ici : c'est un contrôle des formes, pas un entraînement."""
@@ -653,9 +651,7 @@ def sanity_check(Xw, Ow, device=None, **cfg_kwargs):
     print("paramètres  :", f"{sum(p.numel() for p in model['net'].parameters()):,}")
 
 
-# ======================================================================================
-# Test SANS carving : on impute les vrais trous (aucune valeur cachée, donc aucune erreur calculable)
-# ======================================================================================
+# Test sans carving 
 def build_imputation(imp, lin, i_win, L, mean, std, df_test, observed):
     """Remet les imputations bout à bout en séries complètes (T_tot,K), en unités physiques.
 
@@ -753,23 +749,20 @@ def plot_imputed_variable(res, var, start=None, n_hours=24 * 14, show_baselines=
     ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1.0), frameon=False)
     fig.autofmt_xdate(); fig.tight_layout(); plt.show()
 
+# Test avec carving
+def carving_to_cond(carving_df, observed):
+    """Convertit un carving de test en cond_mask binaire (T,K) : 1 = point observé conservé (contexte), 0 sinon.
 
-def plot_heatmap_imputed(res, title_suffix=""):
-    """Heatmap (même style que le masque du carving) : mesures, trous imputés par CSDI, trous non imputés."""
-    col = {"mesure": "#EDE0E0", "imputé": "#88E0E0", "non_imputé": "#4B4BB0"}
-    img = np.empty(res["obs"].shape + (3,)); img[:] = to_rgb(col["mesure"])
-    img[res["imputed"]] = to_rgb(col["imputé"])
-    img[res["missing"] & ~res["imputed"]] = to_rgb(col["non_imputé"])
-    dates, names = res["dates"], res["names"]
-    fig, ax = plt.subplots(figsize=(12, 7))
-    ax.imshow(img, aspect="auto", interpolation="nearest")                   # nearest : pas de mélange de couleurs
-    years = sorted(set(dates.year))
-    ax.set_yticks([int(np.argmax(dates.year == y)) for y in years]); ax.set_yticklabels(years)
-    ax.set_xticks(range(len(names))); ax.set_xticklabels(names, rotation=45, ha="right")
-    ax.set_xlabel("Variables", fontweight="bold"); ax.set_ylabel("Années", fontweight="bold")
-    ax.set_title(f"Heatmap des trous imputés par CSDI{title_suffix}", fontweight="bold")
-    ax.legend(handles=[mpatches.Patch(facecolor=col["non_imputé"], edgecolor="gray", label="Manquant, non imputé"),
-                       mpatches.Patch(facecolor=col["imputé"], edgecolor="gray", label="Manquant, imputé par CSDI"),
-                       mpatches.Patch(facecolor=col["mesure"], edgecolor="gray", label="Mesuré")],
-              loc="upper left", bbox_to_anchor=(1.02, 1))
-    fig.tight_layout(); plt.show()
+    Deux formats de fichier sont acceptés :
+      - masque d'entiers : +1 mesuré, -1 manquant d'origine, -2 caché artificiellement (fichiers maskint_...) ;
+      - DataFrame carvé : les valeurs, avec NaN aux points cachés et aux manquants d'origine (fichiers carved...).
+    observed (T,K) : masque des points réellement observés (1/0) du jeu de test."""
+    a = carving_df.to_numpy() if hasattr(carving_df, "to_numpy") else np.asarray(carving_df)
+    observed = np.asarray(observed)
+    if a.shape != observed.shape:
+        raise ValueError(f"le carving {a.shape} n'a pas la forme des données de test {observed.shape} : mauvaise période ou mauvais fichier ?")
+    a = a.astype(np.float64)
+    codes = np.unique(a[~np.isnan(a)])
+    if len(codes) <= 4 and set(codes.tolist()) <= {-2.0, -1.0, 0.0, 1.0}:     # masque d'entiers
+        return (a > 0).astype(np.float32)
+    return (~np.isnan(a) & (observed > 0)).astype(np.float32)               # DataFrame carvé
