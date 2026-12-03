@@ -4,6 +4,7 @@
   - training : True if we want to train, False if we already have a trained model (example with csdi_best.pt)
   - imptutation : True if we want to impute data on dataset, False if we already have imputations (example with imputation_csdi.npz
   - carving : True if we want to carve dataset for the test (to have metrics)
+  - random : True if we want a random carving for the training. At each batch, the model hides between 0 and 100 % of the observed points. 
   - path_model : to save the trained model
   - path_history : to save the loss during the training (in csv)
   - path_imp : to save imputations
