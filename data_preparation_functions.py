@@ -30,6 +30,37 @@ def array_3d_to_df(
 
     return pd.DataFrame(arr_2d)
 
+from numpy.lib.stride_tricks import sliding_window_view
+
+def df_to_windows(
+    df: pd.DataFrame,
+    n_steps: int,
+    stride: int | None = None,
+    max_missing_ratio: float | None = None,
+) -> np.ndarray:
+    """Convertit un DataFrame (T, n_features) en fenêtres (n_windows, n_steps, n_features), float32.
+
+    n_steps           : longueur d'une fenêtre (en pas de temps, ici des heures)
+    stride            : décalage entre deux fenêtres (défaut = n_steps, sans recouvrement ;
+                        stride < n_steps -> fenêtres recouvrantes)
+    max_missing_ratio : si renseigné (ex. 0.8), écarte les fenêtres dont la part de NaN dépasse ce seuil
+    """
+    stride = stride or n_steps
+    arr = df.to_numpy(dtype=np.float32)                      # (T, F)
+    if arr.shape[0] < n_steps:
+        raise ValueError(f"Série trop courte ({arr.shape[0]}) pour n_steps={n_steps}")
+
+    # sliding_window_view -> (T - n_steps + 1, F, n_steps) ; on remet (N, n_steps, F)
+    windows = sliding_window_view(arr, window_shape=n_steps, axis=0)
+    windows = windows.transpose(0, 2, 1)[::stride]
+    windows = np.ascontiguousarray(windows)                  # copie, indispensable pour PyTorch
+
+    if max_missing_ratio is not None:
+        ratio = np.isnan(windows).mean(axis=(1, 2))
+        windows = windows[ratio <= max_missing_ratio]
+
+    return windows
+
 #%%
 
 def train_val_division(df1, df1_carved, 
