@@ -1,0 +1,7 @@
+Impact de la taille des fenêtres : n_steps = 168 [défaut], 72, 336 
+
+Impact de la taille du réseau : rnn_hidden_size = 128 [défaut], 256 
+
+Impact de la métrique de validation : brits_training_loss = MAE() [défaut], MSE()
+
+Impact du Learning rate : brits_optimizer_learning_rate = 1e-3 [défaut], 1e-4
