@@ -12,6 +12,14 @@ import webbrowser
 
 #%% conversion 
 
+
+def normaliser(X, mu, sigma):
+    return (X - mu) / sigma         
+
+def denormaliser(X, mu, sigma):
+    return X * sigma + mu
+
+
 #pour convertir le dictionnaire rec de la SSA en imputation (numpy 3D-array)
 def rec_vers_array(rec: dict, features: list[str] | None = None) -> np.ndarray:
     """
@@ -73,11 +81,6 @@ def windows_to_3d_array(
     return series[np.newaxis].astype(np.float32)          # (1, T, F)
 
 
-def normaliser(X, mu, sigma):
-    return (X - mu) / sigma         
-
-def denormaliser(X, mu, sigma):
-    return X * sigma + mu
 
 
 def _runs(bool_arr):
