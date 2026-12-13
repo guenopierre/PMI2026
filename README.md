@@ -14,8 +14,6 @@ La base [OMNI](https://omniweb.gsfc.nasa.gov/) (NASA/SPDF) regroupe depuis 1963 
 
 L'objectif de ce dépôt est de **reconstituer ces valeurs manquantes** à l'aide de modèles d'imputation par Deep Learning, et d'évaluer leur performance sur des trous synthétiques (« carved »).
 
-Le rapport complet (physique solaire, base OMNI, état de l'art de l'imputation, choix de PyPOTS) se trouve dans `RAPPORT_PMI2026_Sujet_T-E-03.pdf`.
-
 ## Contenu du dépôt
 
 | Fichier | Rôle |
@@ -24,7 +22,7 @@ Le rapport complet (physique solaire, base OMNI, état de l'art de l'imputation,
 | `functions.py` | Fonctions utilitaires : conversions, fenêtrage, découpage train/val, métriques, export, visualisation |
 | `requirements.txt` | Dépendances Python (environnement `pypots-env`) |
 
-> Les données (fichiers `.pkl`) ne sont **pas** fournies dans le dépôt : voir la section [Données](#données).
+> Les données (fichiers `.pkl`) ne sont **pas** fournies dans le dépôt. Ils peuvent se télécharger avec `speasy` en utilsant `data_access_download.py` 
 
 ## Installation
 
@@ -46,9 +44,9 @@ Le notebook charge des DataFrames pandas sérialisés (`.pkl`) depuis `DATA_DIR`
 
 | Cycle | Période | Fichiers attendus | Usage |
 |---|---|---|---|
-| SC22 | 1984-1995 | `omni_speasycda2_1h_19840101_19951231.pkl` | chargé, non utilisé dans la suite |
+| SC22 | 1984-1995 | `omni_speasycda2_1h_19840101_19951231.pkl` | non utilisé |
 | SC23 | 1996-2007 | `omni_…_19960101_20071231.pkl`, `carvedv1_…`, `maskint_carvedv1_…` | **Entraînement + validation** |
-| SC24 | 2008-2019 | `omni_…_20080101_20191231.pkl`, `carvedv1_…`, `maskint_carvedv1_…`, `carvedv2_…`, `maskint_carvedv2_…` | **Test** |
+| SC24 | 2008-2019 | `omni_…_20080101_20191231.pkl`, `carvedv1_…`, `maskint_carvedv1_…` | **Test** |
 
 Types de fichiers :
 
@@ -82,8 +80,8 @@ Tous les DataFrames ont un `DatetimeIndex` horaire et une colonne par paramètre
 ```
  .pkl OMNI (SC23)                         .pkl OMNI carved (SC24)
       │                                          │
-      ▼                                          ▼
- train_val_division                          df_to_windows
+      ▼                                          |
+ train_val_division                              |
  (méthode 1 ou 2)                                │
       │                                          │
       ▼                                          │
@@ -119,65 +117,6 @@ Tous les DataFrames ont un `DatetimeIndex` horaire et une colonne par paramètre
 
 Les hyperparamètres sont déclarés en tête du notebook (préfixes `brits_` et `csdi_`) avec la description officielle de PyPOTS en commentaire. Les valeurs par défaut du notebook (ex. `brits_epochs = 2`) sont des valeurs de **test rapide** : les augmenter pour un vrai entraînement.
 
-Pour suivre l'entraînement :
-
-```bash
-tensorboard --logdir "chemin/vers/OUTPUTS_DIR/brits_v1"
-```
-
-## Référence des fonctions (`functions.py`)
-
-**Normalisation et conversion**
-
-- `normaliser(X, mu, sigma)` / `denormaliser(X, mu, sigma)`
-- `df_to_3d_array(df)` / `array_3d_to_df(arr, ref_df)` : DataFrame ↔ array `(1, n_steps, n_features)`
-- `rec_vers_array(rec, features)` : dictionnaire `{paramètre: {datetime: valeur}}` → array 3D (sortie SSA)
-
-**Fenêtrage et découpage**
-
-- `df_to_windows(df, n_steps, stride, max_missing_ratio)` : DataFrame → fenêtres `(n_windows, n_steps, n_features)`, avec filtrage optionnel des fenêtres trop vides
-- `windows_to_3d_array(windows, stride, total_length)` : reconstruction de la série complète (moyenne dans les zones de recouvrement, NaN ignorés)
-- `train_val_division(df1, df1_carved, methode, ...)` : retourne `df_train, df_val, df_val_ori`
-- `split_contiguous(df, freq)` : découpe en segments sans saut temporel, pour qu'aucune fenêtre ne chevauche un trou créé par le retrait de mois/années
-
-**Évaluation**
-
-- `metrics(imputation, test_X_ori, indicating_mask, df_test)` : MAE, MSE, MRE, RMSE **par variable**, calculés uniquement sur les valeurs masquées (via `pypots.nn.functional`), avec le nombre de points évalués (`n_masked`)
-
-**Export et visualisation**
-
-- `export(imputation, df_test, df_test_ori, df_mask_test, IMPUT_DIR, name)` : écrit `.npy`, `.pkl`, `.csv` et un fichier **JSON par paramètre** (observé, imputé, vérité, liens de continuité) compatible SciQLop ; retourne le DataFrame imputé
-- `plot_html_imputation(...)` : HTML interactif Plotly, un graphe par paramètre (bleu : observé, rouge : imputation, vert : vérité synthétique)
-- `plot_timeseries_json(json_path, start, end, ...)` : trace un JSON exporté avec Matplotlib
-- `ouvrir_html(chemin)` : ouvre le HTML dans le navigateur
-
-### Exemple de post-traitement
-
-Le notebook s'arrête à la sauvegarde des `.npy` ; pour évaluer et visualiser :
-
-```python
-from functions import (windows_to_3d_array, array_3d_to_df, metrics,
-                       export, plot_html_imputation, ouvrir_html)
-
-T = len(df_test)
-
-# 1. Fenêtres → série continue (1, T, F)
-imput_3d   = windows_to_3d_array(imputation_brits, stride=stride, total_length=T)
-test_ori_3d = windows_to_3d_array(test_X_ori, stride=stride, total_length=T)
-mask_3d    = windows_to_3d_array(indicating_mask.astype(float), stride=stride, total_length=T)
-
-# 2. Métriques par variable (sur les trous synthétiques)
-df_metrics = metrics(imput_3d, test_ori_3d, (mask_3d > 0).astype(float), df_test)
-print(df_metrics)
-
-# 3. Export + visualisation
-df_imput = export(imput_3d, df_test, df_test_ori, df_mask_test, OUTPUTS_DIR, name="imputed_brits_v1")
-html = plot_html_imputation(df_test, df_test_ori, df_imput, df_mask_test,
-                            output_html=OUTPUTS_DIR + "imputation.html")
-ouvrir_html(html)
-```
-
-> Cet exemple est indicatif : adapter les noms de variables et vérifier les formes des tableaux avant exécution.
 
 ## Structure des sorties
 
@@ -198,10 +137,8 @@ Même structure pour `csdi_v1/`.
 
 - **Chemins en dur** : `DATA_DIR` et `OUTPUTS_DIR` pointent vers un chemin local Windows ; à adapter.
 - **Évaluation** : l'erreur n'est pertinente que sur les trous synthétiques (`indicating_mask`) ; les trous naturels d'OMNI n'ont pas de vérité terrain.
-- **Événements extrêmes** : une bonne MAE/RMSE moyenne peut masquer un biais sur les tempêtes solaires et géomagnétiques ; il est recommandé de combiner plusieurs métriques (erreur, corrélation, biais) et d'inspecter visuellement ces périodes.
 - **CSDI** est nettement plus coûteux en calcul que BRITS (100 époques et 50 pas de diffusion par défaut) : un GPU est recommandé.
-- **`parametres.txt` (CSDI)** : la clé `n_diffusion_steps` y est écrite avec la valeur de `csdi_target_strategy` au lieu de `csdi_n_diffusion_steps` (coquille dans la cellule d'export) ; à corriger dans le notebook.
-- Seul `SC23` sert à l'apprentissage, `SC24` au test ; `SC22` est chargé mais inutilisé, et `carvedv2` n'est pas encore exploité dans le notebook.
+- Seul `SC23` sert à l'apprentissage, `SC24` au test ; `SC22` est inutilisé, et `carvedv2` n'est pas encore exploité dans le notebook.
 
 ## Références
 
@@ -211,5 +148,4 @@ Même structure pour `csdi_v1/`.
 - King & Papitashvili, *OMNI 2 data set documentation*, NASA/GSFC SPDF – <https://omniweb.gsfc.nasa.gov/>
 
 ## Licence
-
-À préciser (projet pédagogique IPSA / ONERA).
+??
