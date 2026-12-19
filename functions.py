@@ -12,6 +12,14 @@ import webbrowser
 
 #%% conversion 
 
+
+def normaliser(X, mu, sigma):
+    return (X - mu) / sigma         
+
+def denormaliser(X, mu, sigma):
+    return X * sigma + mu
+
+
 #pour convertir le dictionnaire rec de la SSA en imputation (numpy 3D-array)
 def rec_vers_array(rec: dict, features: list[str] | None = None) -> np.ndarray:
     """
@@ -73,11 +81,6 @@ def windows_to_3d_array(
     return series[np.newaxis].astype(np.float32)          # (1, T, F)
 
 
-def normaliser(X, mu, sigma):
-    return (X - mu) / sigma         
-
-def denormaliser(X, mu, sigma):
-    return X * sigma + mu
 
 
 def _runs(bool_arr):
@@ -528,22 +531,41 @@ def array_3d_to_df(
     arr: np.ndarray,
     ref_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Convertit un array 3D de forme (1, n_steps, n_features) en DataFrame (n_steps, n_features).
+    """Convertit un array 3D de forme (n_samples, n_steps, n_features) en DataFrame.
 
-    Si `ref_df` est fourni et possède exactement la même forme (n_steps, n_features),
-    reprend son `index` et ses `columns`.
+    - Si `n_samples == 1` : retourne un DataFrame de forme (n_steps, n_features).
+      Si `ref_df` est fourni et possède exactement la même forme (n_steps, n_features),
+      reprend son `index` et ses `columns`.
+    - Si `n_samples > 1` : retourne un DataFrame de forme
+      (n_samples * n_steps, n_features) indexé par un `MultiIndex`
+      `("sample", "step")`. Si `ref_df` est fourni et que son nombre de colonnes
+      correspond à `n_features`, reprend `ref_df.columns`.
     """
-    if arr.ndim != 3 or arr.shape[0] != 1:
+    if arr.ndim != 3 or arr.shape[0] < 1:
         raise ValueError(
-            f"L'array attendu doit avoir la forme (1, n_steps, n_features), reçu {arr.shape}."
+            f"L'array attendu doit avoir la forme (n_samples, n_steps, n_features) "
+            f"avec n_samples >= 1, reçu {arr.shape}."
         )
 
-    arr_2d = np.squeeze(arr, axis=0)
+    n_samples, n_steps, n_features = arr.shape
+    cols = (
+        ref_df.columns
+        if ref_df is not None and len(ref_df.columns) == n_features
+        else None
+    )
 
-    if ref_df is not None and ref_df.shape == arr_2d.shape:
-        return pd.DataFrame(arr_2d, index=ref_df.index, columns=ref_df.columns)
+    if n_samples == 1:
+        arr_2d = np.squeeze(arr, axis=0)
+        if ref_df is not None and ref_df.shape == arr_2d.shape:
+            return pd.DataFrame(arr_2d, index=ref_df.index, columns=ref_df.columns)
+        return pd.DataFrame(arr_2d, columns=cols)
 
-    return pd.DataFrame(arr_2d)
+    arr_2d = arr.reshape(n_samples * n_steps, n_features)
+    index = pd.MultiIndex.from_product(
+        [range(n_samples), range(n_steps)],
+        names=["sample", "step"],
+    )
+    return pd.DataFrame(arr_2d, index=index, columns=cols)
 
 from numpy.lib.stride_tricks import sliding_window_view
 
@@ -575,6 +597,76 @@ def df_to_windows(
         windows = windows[ratio <= max_missing_ratio]
 
     return windows
+
+def windows_to_df(
+    windows: np.ndarray,
+    n_stride: int | None = None,
+    ref_df: pd.DataFrame | None = None,
+    total_length: int | None = None,
+) -> pd.DataFrame:
+    """Reconstruit un DataFrame à partir de fenêtres (n_windows, n_steps, n_features).
+
+    Utilise `windows_to_3d_array` avec `stride=n_stride` (défaut = `n_steps` dans
+    `windows_to_3d_array`) pour fusionner les fenêtres en une série `(1, T, n_features)`,
+    puis `array_3d_to_df` pour obtenir le DataFrame final.
+
+    Si `ref_df` est fourni et que `total_length` n'est pas précisé, `total_length`
+    est calé sur `len(ref_df)` lorsque `ref_df` a la même longueur couverte ou supérieure.
+    """
+    if windows.ndim != 3 or windows.shape[0] < 1:
+        raise ValueError(
+            f"`windows` doit avoir la forme (n_windows, n_steps, n_features) "
+            f"avec n_windows >= 1, reçu {windows.shape}."
+        )
+
+    n_windows, n_steps, _ = windows.shape
+    stride = n_stride if n_stride is not None else n_steps
+    covered = (n_windows - 1) * stride + n_steps
+
+    target_len = total_length
+    if target_len is None and ref_df is not None and len(ref_df) >= covered:
+        target_len = len(ref_df)
+
+    reconstructed_3d = windows_to_3d_array(
+        windows,
+        stride=n_stride,
+        total_length=target_len,
+    )
+    return array_3d_to_df(reconstructed_3d, ref_df=ref_df)
+
+
+def full_to_windows(
+    arr: np.ndarray,
+    n_steps: int,
+    stride: int | None = None,
+) -> np.ndarray:
+    """Convertit un array 2D (T, n_features) ou 3D (1, T, n_features) en fenêtres
+    (n_windows, n_steps, n_features), float32.
+
+    n_steps : longueur d'une fenêtre (en pas de temps)
+    stride  : décalage entre deux fenêtres (défaut = n_steps, sans recouvrement ;
+              stride < n_steps -> fenêtres recouvrantes)
+
+    Les derniers pas de temps qui ne remplissent pas une fenêtre entière sont ignorés.
+    """
+    if arr.ndim == 3 and arr.shape[0] == 1:                  # sortie de df_to_3d_array
+        arr = arr[0]
+    if arr.ndim != 2:
+        raise ValueError(
+            f"`arr` doit avoir la forme (T, n_features) ou (1, T, n_features), reçu {arr.shape}."
+        )
+
+    stride = stride or n_steps
+    if n_steps < 1 or stride < 1:
+        raise ValueError(f"n_steps et stride doivent être >= 1, reçu {n_steps} et {stride}.")
+    if arr.shape[0] < n_steps:
+        raise ValueError(f"Série trop courte ({arr.shape[0]}) pour n_steps={n_steps}")
+
+    # sliding_window_view -> (T - n_steps + 1, F, n_steps) ; on remet (N, n_steps, F)
+    windows = sliding_window_view(arr.astype(np.float32, copy=False), window_shape=n_steps, axis=0)
+    windows = windows.transpose(0, 2, 1)[::stride]
+    return np.ascontiguousarray(windows)                     # copie, indispensable pour PyTorch
+
 
 #%%
 
